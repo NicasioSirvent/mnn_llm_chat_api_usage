@@ -1,530 +1,286 @@
-# Using the MNN Agent Framework
+# Using the Qwen-Agent Framework
 
-This guide shows how to create agents that interact with local LLMs using the MNN (Mobile Neural Network) framework for on-device inference.
+This guide shows how to create agents that interact with Qwen models using the official Qwen-Agent framework from https://github.com/QwenLM/Qwen-Agent. The Qwen-Agent framework provides tools for developing LLM applications based on Qwen's instruction following, tool usage, planning, and memory capabilities.
 
 ## Installation
 
-First, install the required packages:
+First, install the Qwen-Agent package:
 
 ```bash
-pip install mnn transformers torch numpy
+# Basic installation
+pip install -U qwen-agent
+
+# Full installation with optional features
+pip install -U "qwen-agent[gui,rag,code_interpreter,mcp]"
 ```
 
 ## Basic Agent Example
 
-Here's how to create a basic agent using local MNN inference:
+Here's how to create a basic agent using the Qwen-Agent framework:
 
 ```python
-import numpy as np
-import MNN
-from transformers import AutoTokenizer
-from typing import Dict, List, Any
-import json
+import json5
+import urllib.parse
+from qwen_agent.agents import Assistant
+from qwen_agent.tools.base import BaseTool, register_tool
 
-class MNNBasicAgent:
-    def __init__(self, model_path: str, tokenizer_name: str = "gpt2"):
-        # Load the MNN model
-        self.interpreter = MNN.Interpreter(model_path)
-        config = MNN.MNNForwardType.CPU
-        self.session = self.interpreter.createSession(config)
-        
-        # Initialize tokenizer
-        self.tokenizer = AutoTokenizer.from_pretrained(tokenizer_name)
-        if self.tokenizer.pad_token is None:
-            self.tokenizer.pad_token = self.tokenizer.eos_token
-    
-    def _run_inference(self, prompt: str, max_new_tokens: int = 100) -> str:
-        """Run inference on the MNN model"""
-        # Tokenize the input
-        inputs = self.tokenizer.encode(prompt, return_tensors="pt", add_special_tokens=True)
-        input_ids = inputs[0].numpy().astype(np.int32).tolist()
-        
-        generated_tokens = input_ids[:]
-        
-        for _ in range(max_new_tokens):
-            # Prepare input tensor
-            input_tensor = MNN.Tensor(
-                (1, len(generated_tokens)), 
-                MNN.Halide_Type_Int,
-                np.array([generated_tokens]).astype(np.int32), 
-                MNN.Tensor_DimensionType_Caffe
-            )
-            
-            # Copy to model's input
-            input_var = self.interpreter.getSessionInput(self.session, None)
-            input_var.copyFromHostTensor(input_tensor)
-            
-            # Run the model
-            self.interpreter.runSession(self.session)
-            
-            # Get the output
-            output_var = self.interpreter.getSessionOutput(self.session, None)
-            logits = output_var.getHostTensorData()
-            
-            # Get the logits for the last token
-            last_token_logits = logits[-1, :] if len(logits.shape) > 1 else logits
-            
-            # Sample next token
-            last_token_logits = last_token_logits / 0.7  # Apply temperature
-            probs = np.exp(last_token_logits) / np.sum(np.exp(last_token_logits))
-            next_token = int(np.random.choice(len(probs), p=probs))
-            
-            # Stop if we hit the end-of-sequence token
-            if next_token == self.tokenizer.eos_token_id:
-                break
-                
-            generated_tokens.append(next_token)
-        
-        # Decode the full sequence
-        full_text = self.tokenizer.decode(generated_tokens, skip_special_tokens=True)
-        
-        # Extract only the newly generated part
-        response_text = full_text[len(prompt):]
-        
-        return response_text
+# Optional: Add a custom tool
+@register_tool('my_image_gen')
+class MyImageGen(BaseTool):
+    description = 'AI painting (image generation) service, input text description, and return the image URL drawn based on text information.'
+    parameters = [{
+        'name': 'prompt',
+        'type': 'string',
+        'description': 'Detailed description of the desired image content, in English',
+        'required': True
+    }]
 
-    def run_query(self, query: str) -> str:
-        """Run a query with the agent"""
-        prompt = f"User: {query}\nAssistant:"
-        return self._run_inference(prompt, max_new_tokens=150)
+    def call(self, params: str, **kwargs) -> str:
+        prompt = json5.loads(params)['prompt']
+        prompt = urllib.parse.quote(prompt)
+        return json5.dumps(
+            {'image_url': f'https://image.pollinations.ai/prompt/{prompt}'},
+            ensure_ascii=False)
 
-# Simple function to be used as a tool
-def get_weather(location: str) -> str:
-    """Get weather information for a location"""
-    # This is a mock implementation
-    return f"The weather in {location} is sunny with a temperature of 22°C."
+# Configure the LLM
+llm_cfg = {
+    'model': 'qwen-max-latest',
+    'model_type': 'qwen_dashscope',
+    # 'api_key': 'YOUR_DASHSCOPE_API_KEY',
+    # Will use DASHSCOPE_API_KEY environment variable if not set
+}
+
+# Create an agent
+bot = Assistant(
+    llm=llm_cfg,
+    system_message='You are a helpful assistant.',
+    function_list=['my_image_gen'])
 
 # Example usage
-def main():
-    agent = MNNBasicAgent(model_path="path/to/your/model.mnn", tokenizer_name="microsoft/DialoGPT-medium")
+messages = []
+while True:
+    query = input('\nUser query: ')
+    if query.lower() in ['exit', 'quit']:
+        break
+    messages.append({'role': 'user', 'content': query})
     
-    # Example query
-    result = agent.run_query("What's the weather like in Beijing?")
-    print(result)
-
-if __name__ == "__main__":
-    main()
+    response = []
+    for response in bot.run(messages=messages):
+        # Process response chunks
+        pass
+    
+    # Add the response to the conversation history
+    messages.extend(response)
+    
+    # Print the final response
+    final_response = ''.join([r.get('content', '') for r in response if r.get('role') == 'assistant'])
+    print(f'Assistant: {final_response}')
 ```
 
 ## More Complex Agent with Multiple Tools
 
-Here's a more sophisticated example using local MNN inference with tools:
+Here's a more sophisticated example using the Qwen-Agent framework with multiple tools:
 
 ```python
-import numpy as np
-import MNN
-from transformers import AutoTokenizer
-from typing import Dict, List, Any
-import json
-import datetime
-import requests
-from urllib.parse import urlencode
+import json5
+from qwen_agent.agents import Assistant
+from qwen_agent.tools.base import BaseTool, register_tool
 
-class MNNFrameworkAgent:
-    def __init__(self, model_path: str, tokenizer_name: str = "gpt2", max_context_length: int = 2048):
-        # Load the MNN model
-        self.interpreter = MNN.Interpreter(model_path)
-        config = MNN.MNNForwardType.CPU
-        self.session = self.interpreter.createSession(config)
-        
-        # Initialize tokenizer
-        self.tokenizer = AutoTokenizer.from_pretrained(tokenizer_name)
-        if self.tokenizer.pad_token is None:
-            self.tokenizer.pad_token = self.tokenizer.eos_token
-            
-        self.max_context_length = max_context_length
-        
-        # Register tools
-        self.tools = {
-            "get_current_time": {
-                "function": self._get_current_time,
-                "description": "Get the current time and date",
-                "parameters": {}
-            },
-            "calculate": {
-                "function": self._perform_calculation,
-                "description": "Perform mathematical calculations",
-                "parameters": {
-                    "expression": {"type": "string", "description": "Mathematical expression to evaluate"}
-                }
-            }
-        }
-    
-    def _get_current_time(self) -> str:
-        """Get current time"""
-        return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    
-    def _perform_calculation(self, expression: str) -> str:
-        """Perform a mathematical calculation"""
+# Define custom tools
+@register_tool('get_current_time')
+class GetCurrentTime(BaseTool):
+    description = 'Get the current time and date'
+    parameters = []
+
+    def call(self, params: str, **kwargs) -> str:
+        from datetime import datetime
+        current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        return json5.dumps({"time": current_time}, ensure_ascii=False)
+
+@register_tool('calculate')
+class CalculateTool(BaseTool):
+    description = 'Perform mathematical calculations'
+    parameters = [{
+        'name': 'expression',
+        'type': 'string',
+        'description': 'Mathematical expression to evaluate',
+        'required': True
+    }]
+
+    def call(self, params: str, **kwargs) -> str:
         try:
-            # Note: In a real implementation, use a safe evaluation method
-            result = eval(expression)
-            return f"Result: {result}"
+            import ast
+            import operator
+
+            # Safely evaluate mathematical expressions
+            expression = json5.loads(params)['expression']
+            
+            # Parse and evaluate the expression
+            node = ast.parse(expression, mode='eval')
+            result = eval_expr(node.body)
+            
+            return json5.dumps({"result": result}, ensure_ascii=False)
         except Exception as e:
-            return f"Error in calculation: {str(e)}"
+            return json5.dumps({"error": f"Error in calculation: {str(e)}"}, ensure_ascii=False)
+
+# Safe evaluation function for mathematical expressions
+def eval_expr(node):
+    ops = {
+        ast.Add: operator.add, ast.Sub: operator.sub,
+        ast.Mult: operator.mul, ast.Div: operator.truediv,
+        ast.Pow: operator.pow, ast.Mod: operator.mod,
+        ast.USub: operator.neg
+    }
     
-    def _run_inference(self, prompt: str, max_new_tokens: int = 100) -> str:
-        """Run inference on the MNN model"""
-        # Tokenize the input
-        inputs = self.tokenizer.encode(prompt, return_tensors="pt", add_special_tokens=True)
-        input_ids = inputs[0].numpy().astype(np.int32).tolist()
-        
-        # Limit context length
-        if len(input_ids) > self.max_context_length - max_new_tokens:
-            input_ids = input_ids[-(self.max_context_length - max_new_tokens):]
-        
-        generated_tokens = input_ids[:]
-        
-        for _ in range(max_new_tokens):
-            # Prepare input tensor
-            input_tensor = MNN.Tensor(
-                (1, len(generated_tokens)), 
-                MNN.Halide_Type_Int,
-                np.array([generated_tokens]).astype(np.int32), 
-                MNN.Tensor_DimensionType_Caffe
-            )
-            
-            # Copy to model's input
-            input_var = self.interpreter.getSessionInput(self.session, None)
-            input_var.copyFromHostTensor(input_tensor)
-            
-            # Run the model
-            self.interpreter.runSession(self.session)
-            
-            # Get the output
-            output_var = self.interpreter.getSessionOutput(self.session, None)
-            logits = output_var.getHostTensorData()
-            
-            # Get the logits for the last token
-            last_token_logits = logits[-1, :] if len(logits.shape) > 1 else logits
-            
-            # Sample next token
-            last_token_logits = last_token_logits / 0.7  # Apply temperature
-            probs = np.exp(last_token_logits) / np.sum(np.exp(last_token_logits))
-            next_token = int(np.random.choice(len(probs), p=probs))
-            
-            # Stop if we hit the end-of-sequence token
-            if next_token == self.tokenizer.eos_token_id:
-                break
-                
-            generated_tokens.append(next_token)
-        
-        # Decode the full sequence
-        full_text = self.tokenizer.decode(generated_tokens, skip_special_tokens=True)
-        
-        # Extract only the newly generated part
-        response_text = full_text[len(prompt):]
-        
-        return response_text
+    if isinstance(node, ast.Constant):  # Numbers
+        return node.value
+    elif isinstance(node, ast.BinOp):  # Binary operation
+        left = eval_expr(node.left)
+        right = eval_expr(node.right)
+        return ops[type(node.op)](left, right)
+    elif isinstance(node, ast.UnaryOp):  # Unary operation
+        operand = eval_expr(node.operand)
+        return ops[type(node.op)](operand)
+    else:
+        raise TypeError(f"Unsupported operation: {node}")
 
-    def run_task(self, task: str) -> str:
-        """Run a task using the MNN framework with tools"""
-        prompt = f"Task: {task}\n\nYou are an assistant that can use tools to help complete tasks. Available tools:\n"
-        
-        for tool_name, tool_info in self.tools.items():
-            prompt += f"- {tool_name}: {tool_info['description']}\n"
-        
-        prompt += f"\nAssistant:"
-        
-        response = self._run_inference(prompt, max_new_tokens=200)
-        
-        # For demonstration, we'll just return the response
-        # In a real implementation, you would parse the response to determine
-        # if any tools should be called and then execute them
-        return response
+# Configure the LLM
+llm_cfg = {
+    'model': 'qwen-max-latest',
+    'model_type': 'qwen_dashscope',
+}
 
-# Example usage of the framework
-def main():
-    # Create an instance of our agent
-    agent = MNNFrameworkAgent(
-        model_path="path/to/your/model.mnn", 
-        tokenizer_name="microsoft/DialoGPT-medium"
-    )
-    
-    # Example tasks
-    tasks = [
-        "What time is it now?",
-        "Calculate 15 * 24"
-    ]
-    
-    for task in tasks:
-        print(f"\nTask: {task}")
-        result = agent.run_task(task)
-        print(f"Result: {result}")
-
-if __name__ == "__main__":
-    main()
-```
-
-## Custom Agent Implementation
-
-The MNN framework also allows creating more customized agents:
-
-```python
-import numpy as np
-import MNN
-from transformers import AutoTokenizer
-from typing import Dict, List, Any
-import json
-import datetime
-
-class CustomMNNLLMAgent:
-    def __init__(self, model_path: str, tokenizer_name: str = "gpt2", name: str = "CustomAgent"):
-        self.name = name
-        
-        # Load the MNN model
-        self.interpreter = MNN.Interpreter(model_path)
-        config = MNN.MNNForwardType.CPU
-        self.session = self.interpreter.createSession(config)
-        
-        # Initialize tokenizer
-        self.tokenizer = AutoTokenizer.from_pretrained(tokenizer_name)
-        if self.tokenizer.pad_token is None:
-            self.tokenizer.pad_token = self.tokenizer.eos_token
-        
-        # Set up conversation memory
-        self.conversation_history = []
-        
-        # Register custom tools
-        self.tool_registry = {}
-        self._register_default_tools()
-
-    def _register_default_tools(self):
-        """Register default tools"""
-        self.register_tool(
-            name="get_current_time",
-            func=self._get_current_time,
-            description="Get the current time and date",
-            parameters={}
-        )
-        self.register_tool(
-            name="get_day_of_week",
-            func=self._get_day_of_week,
-            description="Get the current day of the week",
-            parameters={}
-        )
-
-    def register_tool(self, name: str, func: callable, description: str, parameters: Dict):
-        """Register a function as a tool"""
-        self.tool_registry[name] = {
-            "function": func,
-            "description": description,
-            "parameters": parameters
-        }
-
-    def _get_current_time(self) -> str:
-        """Get current time"""
-        return datetime.datetime.now().strftime("%H:%M:%S")
-
-    def _get_day_of_week(self) -> str:
-        """Get current day of the week"""
-        return datetime.datetime.now().strftime("%A")
-
-    def _run_inference(self, prompt: str, max_new_tokens: int = 100) -> str:
-        """Run inference on the MNN model"""
-        # Tokenize the input
-        inputs = self.tokenizer.encode(prompt, return_tensors="pt", add_special_tokens=True)
-        input_ids = inputs[0].numpy().astype(np.int32).tolist()
-        
-        generated_tokens = input_ids[:]
-        
-        for _ in range(max_new_tokens):
-            # Prepare input tensor
-            input_tensor = MNN.Tensor(
-                (1, len(generated_tokens)), 
-                MNN.Halide_Type_Int,
-                np.array([generated_tokens]).astype(np.int32), 
-                MNN.Tensor_DimensionType_Caffe
-            )
-            
-            # Copy to model's input
-            input_var = self.interpreter.getSessionInput(self.session, None)
-            input_var.copyFromHostTensor(input_tensor)
-            
-            # Run the model
-            self.interpreter.runSession(self.session)
-            
-            # Get the output
-            output_var = self.interpreter.getSessionOutput(self.session, None)
-            logits = output_var.getHostTensorData()
-            
-            # Get the logits for the last token
-            last_token_logits = logits[-1, :] if len(logits.shape) > 1 else logits
-            
-            # Sample next token
-            last_token_logits = last_token_logits / 0.7  # Apply temperature
-            probs = np.exp(last_token_logits) / np.sum(np.exp(last_token_logits))
-            next_token = int(np.random.choice(len(probs), p=probs))
-            
-            # Stop if we hit the end-of-sequence token
-            if next_token == self.tokenizer.eos_token_id:
-                break
-                
-            generated_tokens.append(next_token)
-        
-        # Decode the full sequence
-        full_text = self.tokenizer.decode(generated_tokens, skip_special_tokens=True)
-        
-        # Extract only the newly generated part
-        response_text = full_text[len(prompt):]
-        
-        return response_text
-
-    def process_request(self, user_input: str) -> str:
-        """Process a user request using the agent"""
-        # Add to conversation history
-        self.conversation_history.append({"role": "user", "content": user_input})
-        
-        # Create context for the model
-        context = ""
-        for msg in self.conversation_history:
-            context += f"{msg['role'].capitalize()}: {msg['content']}\n"
-        context += "Assistant:"
-        
-        # Generate response
-        response = self._run_inference(context, max_new_tokens=150)
-        
-        # Add response to history
-        self.conversation_history.append({"role": "assistant", "content": response})
-        
-        return response
+# Create an agent with multiple tools
+bot = Assistant(
+    llm=llm_cfg,
+    system_message='You are a helpful assistant that can perform calculations and provide current time.',
+    function_list=['get_current_time', 'calculate'])
 
 # Example usage
-def main():
-    agent = CustomMNNLLMAgent(
-        model_path="path/to/your/model.mnn",
-        tokenizer_name="microsoft/DialoGPT-medium",
-        name="MyCustomAgent"
-    )
-    
-    result = agent.process_request("Hello, can you demonstrate your capabilities?")
-    print(result)
+messages = [
+    {'role': 'user', 'content': 'What time is it now?'}
+]
 
-if __name__ == "__main__":
-    main()
+for response in bot.run(messages=messages):
+    # Process response chunks
+    pass
+
+# Print result
+final_response = ''.join([r.get('content', '') for r in response if r.get('role') == 'assistant'])
+print(f'Assistant: {final_response}')
+
+messages.extend(response)
+
+# Another example with calculation
+messages.append({'role': 'user', 'content': 'Calculate 15 * 24'})
+for response in bot.run(messages=messages):
+    # Process response chunks
+    pass
+
+final_response = ''.join([r.get('content', '') for r in response if r.get('role') == 'assistant'])
+print(f'Assistant: {final_response}')
 ```
 
-## Working with MCP (Model Context Protocol) and MNN
+## Custom Agent Implementation with Files and Code Interpreter
 
-The MNN framework can integrate with MCP for accessing external resources:
+The Qwen-Agent framework also allows creating more customized agents with file processing and code execution capabilities:
 
 ```python
-import numpy as np
-import MNN
-from transformers import AutoTokenizer
-from typing import Dict, List, Any
-import json
-import requests
+from qwen_agent.agents import Assistant
 
-class MNNMCPAgent:
-    def __init__(self, model_path: str, tokenizer_name: str = "gpt2"):
-        # Load the MNN model
-        self.interpreter = MNN.Interpreter(model_path)
-        config = MNN.MNNForwardType.CPU
-        self.session = self.interpreter.createSession(config)
-        
-        # Initialize tokenizer
-        self.tokenizer = AutoTokenizer.from_pretrained(tokenizer_name)
-        if self.tokenizer.pad_token is None:
-            self.tokenizer.pad_token = self.tokenizer.eos_token
-        
-        # MCP-enabled tools
-        self.mcp_tools = {
-            "web_search": self._web_search,
-            "get_page_content": self._get_page_content
-        }
+# Configure the LLM with code interpreter capability
+llm_cfg = {
+    'model': 'qwen-max-latest',
+    'model_type': 'qwen_dashscope',
+}
 
-    def _web_search(self, query: str) -> Dict:
-        """Mock web search function - in practice, this would use offline search or a local index"""
-        # This is a placeholder implementation
-        return {
-            "results": [
-                {"title": f"Search results for '{query}'", "url": "https://example.com", "summary": "No results found in offline search."}
-            ]
-        }
-
-    def _get_page_content(self, url: str) -> Dict:
-        """Mock function to get page content - in practice, this would work with cached/local content"""
-        return {"content": f"Content of {url} would appear here in a real implementation."}
-
-    def _run_inference(self, prompt: str, max_new_tokens: int = 100) -> str:
-        """Run inference on the MNN model"""
-        # Tokenize the input
-        inputs = self.tokenizer.encode(prompt, return_tensors="pt", add_special_tokens=True)
-        input_ids = inputs[0].numpy().astype(np.int32).tolist()
-        
-        generated_tokens = input_ids[:]
-        
-        for _ in range(max_new_tokens):
-            # Prepare input tensor
-            input_tensor = MNN.Tensor(
-                (1, len(generated_tokens)), 
-                MNN.Halide_Type_Int,
-                np.array([generated_tokens]).astype(np.int32), 
-                MNN.Tensor_DimensionType_Caffe
-            )
-            
-            # Copy to model's input
-            input_var = self.interpreter.getSessionInput(self.session, None)
-            input_var.copyFromHostTensor(input_tensor)
-            
-            # Run the model
-            self.interpreter.runSession(self.session)
-            
-            # Get the output
-            output_var = self.interpreter.getSessionOutput(self.session, None)
-            logits = output_var.getHostTensorData()
-            
-            # Get the logits for the last token
-            last_token_logits = logits[-1, :] if len(logits.shape) > 1 else logits
-            
-            # Sample next token
-            last_token_logits = last_token_logits / 0.7  # Apply temperature
-            probs = np.exp(last_token_logits) / np.sum(np.exp(last_token_logits))
-            next_token = int(np.random.choice(len(probs), p=probs))
-            
-            # Stop if we hit the end-of-sequence token
-            if next_token == self.tokenizer.eos_token_id:
-                break
-                
-            generated_tokens.append(next_token)
-        
-        # Decode the full sequence
-        full_text = self.tokenizer.decode(generated_tokens, skip_special_tokens=True)
-        
-        # Extract only the newly generated part
-        response_text = full_text[len(prompt):]
-        
-        return response_text
-
-    def run_with_mcp(self, user_input: str) -> str:
-        """Run with MCP-enabled tools"""
-        prompt = f"User: {user_input}\n\nYou have access to these MCP tools: web_search, get_page_content. Use them if needed.\n\nAssistant:"
-        
-        response = self._run_inference(prompt, max_new_tokens=200)
-        return response
+# Create an agent with file processing and code interpreter
+bot = Assistant(
+    llm=llm_cfg,
+    system_message='You are a helpful assistant that can read documents and execute code. After receiving the user\'s request, you should first analyze the document content and then write code to process the data.',
+    function_list=['code_interpreter'],
+    files=['./examples/resource/doc.pdf']  # Reference to a document file
+)
 
 # Example usage
-def main():
-    agent = MNNMCPAgent(
-        model_path="path/to/your/model.mnn",
-        tokenizer_name="microsoft/DialoGPT-medium"
-    )
-    
-    result = agent.run_with_mcp("Search for information about quantum computing")
-    print(result)
+messages = [
+    {'role': 'user', 'content': 'Analyze the document and create a summary.'}
+]
 
-if __name__ == "__main__":
-    main()
+for response in bot.run(messages=messages):
+    # Process response chunks
+    pass
+
+# Print result
+final_response = ''.join([r.get('content', '') for r in response if r.get('role') == 'assistant'])
+print(f'Assistant: {final_response}')
 ```
 
-## Best Practices with MNN Framework
+## Advanced Agent with MCP Integration
 
-1. **Optimize Model Size**: Use quantized models to reduce memory usage and improve inference speed
-2. **Implement Proper Error Handling**: Handle model loading failures and inference errors gracefully
-3. **Manage Context Length**: Monitor and manage conversation history to avoid exceeding model context limits
-4. **Use Efficient Tokenization**: Cache tokenizer objects and reuse them for multiple requests
-5. **Consider Hardware Acceleration**: Utilize GPU or NPU when available for faster inference
-6. **Secure Tool Execution**: Validate parameters and implement safe execution for any tools that interact with the system
+The Qwen-Agent framework supports MCP (Model Context Protocol) for enhanced capabilities:
 
-For the most accurate and up-to-date examples, refer to the MNN documentation and examples in the MNN repository: https://github.com/alibaba/MNN
+```python
+from qwen_agent.agents import Assistant
+
+# Configure the LLM with MCP support
+llm_cfg = {
+    'model': 'qwen-max-latest',
+    'model_type': 'qwen_dashscope',
+}
+
+# Create an agent with MCP-compatible tools
+bot = Assistant(
+    llm=llm_cfg,
+    system_message='You are a helpful assistant with access to various tools through MCP. You can perform web searches, access databases, and more.',
+    function_list=['web_search', 'database_query']  # These would be MCP-enabled tools
+)
+
+# Example usage
+messages = [
+    {'role': 'user', 'content': 'Search for information about quantum computing advancements in 2023'}
+]
+
+for response in bot.run(messages=messages):
+    # Process response chunks
+    pass
+
+# Print result
+final_response = ''.join([r.get('content', '') for r in response if r.get('role') == 'assistant'])
+print(f'Assistant: {final_response}')
+```
+
+## GUI Interface Example
+
+The Qwen-Agent framework also provides a GUI interface using Gradio:
+
+```python
+from qwen_agent.agents import Assistant
+from qwen_agent.gui import WebUI
+
+# Configure the LLM
+llm_cfg = {
+    'model': 'qwen-max-latest',
+    'model_type': 'qwen_dashscope',
+}
+
+# Create a simple assistant
+bot = Assistant(
+    llm=llm_cfg,
+    system_message='You are a helpful assistant.',
+)
+
+# Launch the web interface
+WebUI(bot).run()
+```
+
+## Best Practices with Qwen-Agent Framework
+
+1. **Secure Tool Execution**: When using the code interpreter or other potentially dangerous tools, ensure proper security measures are in place.
+2. **Handle Large Contexts**: Use RAG capabilities for processing documents with large amounts of text.
+3. **Proper Error Handling**: Implement error handling for API calls and tool executions.
+4. **Environment Setup**: Ensure required environment variables (like `DASHSCOPE_API_KEY`) are set before running agents.
+5. **Model Selection**: Choose the appropriate Qwen model based on your requirements (e.g., `qwen-max-latest` for complex tasks, `qwen-turbo` for faster responses).
+6. **Custom Tools**: Create custom tools by inheriting from `BaseTool` and using the `@register_tool` decorator to extend agent capabilities.
+
+For the most accurate and up-to-date examples, refer to the Qwen-Agent documentation and examples in the GitHub repository: https://github.com/QwenLM/Qwen-Agent
