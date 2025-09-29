@@ -1,64 +1,91 @@
 # MNN LLM Chat and Agent Framework Usage Guide
 
-This repository contains examples and documentation for using MNN (Mobile Neural Network) for on-device LLM chat and agent implementations. This guide will help you understand how to leverage these powerful tools for building AI-powered applications that run entirely on-device.
+This repository contains examples and documentation for using MNN (Mobile Neural Network) for on-device LLM chat and agent implementations, as well as examples for consuming APIs from the MnnLlmChat Android application. This guide will help you understand how to leverage these powerful tools for building AI-powered applications that run entirely on-device or connect to AI services.
 
 ## Table of Contents
 
-1. [MNN LLM Guide](qwen_agents_guide.md) - Detailed explanation and examples of using MNN for LLM implementations
-2. [MNN Agent Framework Usage](qwen_agent_framework_usage.md) - Examples using local MNN inference for agent frameworks
-3. [MCP Usage Guide](mcp_usage_guide.md) - Examples of using Model Context Protocol with local Python services
-4. [MNN LLM Examples](qwen3_api_examples.md) - Practical Python code examples for MNN-based LLM inference
-5. [Advanced Use Cases](advanced_examples.md) - Complex implementations combining multiple capabilities
+1. [Qwen3 Examples](qwen3_examples.md) - Practical Python code examples for consuming the MnnLlmChat Android application API that runs Qwen3 models
+2. [MCP Client Examples](mcp_client_examples.md) - Examples of MCP clients that consume external MCP services
+3. [MCP Server Examples](mcp_server_examples.md) - Examples of MCP servers that provide external MCP services
+4. [Qwen-Agent Framework Usage](qwen_agent_framework_usage.md) - Examples using the official Qwen-Agent framework from https://github.com/QwenLM/Qwen-Agent
+5. [RAG Examples](rag_examples.md) - Examples of Retrieval-Augmented Generation systems that consume the MnnLlmChat API
+6. [MNN LLM Guide](qwen_agents_guide.md) - Detailed explanation and examples of using MNN for LLM implementations
+7. [Advanced Use Cases](advanced_examples.md) - Complex implementations combining multiple capabilities
 
 ## What is MNN?
 
 MNN (Mobile Neural Network) is a lightweight deep learning framework developed by Alibaba that enables efficient on-device inference. With MNN, you can run large language models directly on mobile devices or edge hardware without requiring cloud connectivity.
 
+## What is MnnLlmChat?
+
+MnnLlmChat is an Android application from the MNN repository that provides a local API for interacting with LLMs (including Qwen3 models) running on the Android device. The API can be consumed by external Python clients.
+
 ## Key Features
 
 - **On-device execution**: No internet connection required after model deployment
-- **Privacy-focused**: Data never leaves the device
-- **Low latency**: Immediate response without network overhead
-- **Cost-effective**: No per-API-call charges
+- **API Consumption**: Connect to external AI services like MnnLlmChat
+- **Privacy-focused**: Data never leaves the device (for on-device models)
+- **Low latency**: Immediate response without network overhead (for on-device models)
+- **Cost-effective**: No per-API-call charges (for on-device models)
 - **Customizable**: Full control over model and inference process
+- **RAG Support**: Enhanced responses with external knowledge sources
+- **MCP Integration**: Standardized access to external tools and resources
 
-## What are MNN Agents?
+## What are Qwen-Agent Framework Applications?
 
-MNN agents are autonomous AI entities that can perform complex tasks by breaking them down into smaller steps, utilizing local tools, and maintaining context across interactions. They're particularly useful for:
+Qwen-Agent is a framework for developing LLM applications based on the instruction following, tool usage, planning, and memory capabilities of Qwen. It serves as the backend for Qwen Chat and includes example applications such as Browser Assistant, Code Interpreter, and Custom Assistant.
 
-- Task automation on mobile devices
-- Multi-step problem solving without internet
-- Interacting with local system resources
-- Complex data processing on-device
+## What is MCP (Model Context Protocol)?
 
-## What is MCP (Model Context Protocol) with MNN?
+Model Context Protocol (MCP) is a standardized protocol that allows AI models to securely interact with external tools, data sources, and services. MCP enables:
 
-Model Context Protocol (MCP) with MNN allows AI models to interact with external tools, data sources, and local services in a structured way. With MNN, MCP enables:
-
-- Secure access to local resources
 - Standardized tool interfaces
+- Secure access to external resources
 - Improved context management
-- Seamless integration with local systems
+- Seamless integration with various systems
+
+MCP includes both client implementations (for consuming external services) and server implementations (for providing external services).
+
+## What is RAG (Retrieval-Augmented Generation)?
+
+RAG (Retrieval-Augmented Generation) is a technique that enhances language models by retrieving relevant documents or information from external knowledge sources before generating a response. This allows models to provide more accurate, factual, and up-to-date information.
 
 ## Getting Started
 
 To get started with these examples, you'll need:
 
-1. A converted MNN model file (`.mnn` format)
-2. Python 3.8 or higher
-3. Required Python packages (see individual guides)
+1. A converted MNN model file (`.mnn` format) for on-device inference
+2. Access to an MnnLlmChat Android application running the API
+3. Python 3.8 or higher
+4. Required Python packages (see individual guides)
 
 ### Installation
 
 First, install the required packages:
 
 ```bash
+# For MNN-based examples
 pip install mnn transformers torch numpy
+
+# For API consumption examples
+pip install requests
+
+# For MCP client examples
+pip install requests
+
+# For MCP server examples  
+pip install flask fastapi uvicorn aiofiles
+
+# For RAG examples
+pip install requests scikit-learn
+
+# For Qwen-Agent examples
+pip install -U qwen-agent
 ```
 
 ### Model Preparation
 
-To use these examples, you'll need to convert your LLM model to MNN format:
+To use MNN-based examples, you'll need to convert your LLM model to MNN format:
 
 ```bash
 # First, convert your model to ONNX format (example for HuggingFace models)
@@ -98,6 +125,15 @@ torch.onnx.export(
 # Make sure you have the MNN converter tool available
 ./MNNConvert -f ONNX --modelFile model.onnx --MNNModel model.mnn --bizCode biz
 ```
+
+### Setting Up MnnLlmChat API Access
+
+To use examples that consume the MnnLlmChat API:
+
+1. Install the MnnLlmChat Android application on your device
+2. Ensure the application is running and the API server is active
+3. Find your Android device's IP address on the local network
+4. Configure your Python client to connect to the device IP
 
 ## Next Steps
 

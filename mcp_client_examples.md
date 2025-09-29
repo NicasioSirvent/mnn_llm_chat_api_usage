@@ -358,4 +358,4 @@ When using MCP APIs:
 4. **Monitoring**: Track API usage and performance metrics
 5. **Documentation**: Keep track of the specific MCP server capabilities and endpoints
 
-MCP enables powerful integrations between AI models and external systems through a standardized API interface. For more information about using MCP with MNN implementations, see the [MNN LLM Examples](qwen3_examples.md) guide.
+MCP enables powerful integrations between AI models and external systems through a standardized API interface.
